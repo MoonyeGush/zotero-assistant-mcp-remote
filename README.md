@@ -7,7 +7,10 @@ A remote MCP server for reading, writing, and managing items in your Zotero libr
 You'll need [Node.js](https://nodejs.org/) 18+, a [Zotero account](https://www.zotero.org/), and a [Cloudflare account](https://dash.cloudflare.com/sign-up) (free tier — no credit card required).
 
 ```sh
-npx deploy-zotero-assistant-mcp
+git clone https://github.com/upascal/zotero-assistant-mcp-remote.git
+cd zotero-assistant-mcp-remote
+npm install
+npm run setup
 ```
 
 This opens a browser-based setup wizard that walks you through:
@@ -60,17 +63,9 @@ After deployment, the wizard shows your secure MCP URL and gives you three ways 
 
 ## Manual Setup (Advanced)
 
-If you prefer to configure everything yourself without the setup wizard, or want to develop locally.
+If you prefer to configure everything yourself without the setup wizard, or want to develop locally. Start by cloning and installing as shown in the [Quick Start](#quick-start).
 
-### 1. Clone & install
-
-```sh
-git clone https://github.com/upascal/zotero-assistant-mcp-remote.git
-cd zotero-assistant-mcp-remote
-npm install
-```
-
-### 2. Configure local development credentials
+### 1. Configure local development credentials
 
 Create a `.dev.vars` file with your Zotero credentials:
 
@@ -80,7 +75,7 @@ ZOTERO_LIBRARY_ID=your-library-id-here
 BEARER_TOKEN=any-secret-token-for-local-dev
 ```
 
-### 3. Run locally
+### 2. Run locally
 
 ```sh
 npm run dev
@@ -88,7 +83,7 @@ npm run dev
 
 The server starts at `http://localhost:8787/mcp`.
 
-### 4. Deploy to Cloudflare
+### 3. Deploy to Cloudflare
 
 ```sh
 # Login to Cloudflare (if not already)
@@ -103,7 +98,7 @@ npx wrangler secret put ZOTERO_LIBRARY_ID
 npx wrangler secret put BEARER_TOKEN
 ```
 
-### 5. Connect from Claude
+### 4. Connect from Claude
 
 **Option A: Claude Desktop UI (recommended)**
 
@@ -267,11 +262,10 @@ packages/
 │   │   └── zotero.ts   # Zotero API wrapper
 │   ├── bin/cli.ts      # npx zotero-assistant-mcp
 │   └── tests/
-└── deploy/       # deploy-zotero-assistant-mcp — Cloudflare Workers deployer
+└── deploy/       # Cloudflare Workers deployer
     ├── src/
     │   └── index.ts    # Worker entry (McpAgent + auth)
-    ├── bin/cli.ts      # npx deploy-zotero-assistant-mcp
-    ├── setup/          # Browser-based setup wizard
+    ├── setup/          # Browser-based setup wizard (npm run setup)
     └── wrangler.jsonc
 ```
 

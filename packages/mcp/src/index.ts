@@ -797,7 +797,7 @@ export function registerTools(
 
   server.tool(
     "update_item",
-    "Update metadata on an existing Zotero item — fix titles, add/remove tags, move between collections, update abstracts.",
+    "Update metadata on an existing Zotero item — fix titles, add/remove tags, move between collections, update bibliographic fields.",
     {
       item_key: z.string().describe("The item key to update"),
       title: z.string().optional().describe("New title"),
@@ -828,6 +828,12 @@ export function registerTools(
       abstract: z.string().optional().describe("New abstract"),
       date: z.string().optional().describe("New date"),
       extra: z.string().optional().describe("New Extra field content"),
+      url: z.string().optional().describe("New URL"),
+      doi: z.string().optional().describe("New DOI identifier"),
+      publication: z.string().optional().describe("New journal/publication/website name"),
+      volume: z.string().optional().describe("New volume number"),
+      issue: z.string().optional().describe("New issue number"),
+      pages: z.string().optional().describe("New page range"),
       group_id: groupIdParam,
     },
     async (params) => {
@@ -844,6 +850,12 @@ export function registerTools(
         abstract: params.abstract,
         date: params.date,
         extra: params.extra,
+        url: params.url,
+        doi: params.doi,
+        publication: params.publication,
+        volume: params.volume,
+        issue: params.issue,
+        pages: params.pages,
       }, libraryType);
       return {
         content: [{ type: "text", text: JSON.stringify(result, null, 2) }],

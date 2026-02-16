@@ -18,7 +18,18 @@
       "required": true,
       "helpText": "Your Zotero API key for authentication",
       "helpUrl": "https://www.zotero.org/settings/keys",
-      "placeholder": "sk-..."
+      "placeholder": "sk-...",
+      "test": {
+        "url": "https://api.zotero.org/users/{{ZOTERO_LIBRARY_ID}}/collections?limit=1",
+        "method": "GET",
+        "headers": { "Zotero-API-Key": "{{value}}" },
+        "success": [200],
+        "errors": {
+          "401": "Invalid API key",
+          "403": "API key doesn't have access to this library",
+          "404": "Library not found — check your Library ID"
+        }
+      }
     },
     {
       "key": "ZOTERO_LIBRARY_ID",

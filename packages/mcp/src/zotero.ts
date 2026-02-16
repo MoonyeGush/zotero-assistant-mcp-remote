@@ -1209,6 +1209,12 @@ interface UpdateChanges {
   abstract?: string;
   date?: string;
   extra?: string;
+  url?: string;
+  doi?: string;
+  publication?: string;
+  volume?: string;
+  issue?: string;
+  pages?: string;
   tags?: string[];
   add_tags?: string[];
   remove_tags?: string[];
@@ -1238,6 +1244,18 @@ export async function updateItem(
     if (changes.abstract !== undefined) patch.abstractNote = changes.abstract;
     if (changes.date !== undefined) patch.date = changes.date;
     if (changes.extra !== undefined) patch.extra = changes.extra;
+    if (changes.url !== undefined) patch.url = changes.url;
+    if (changes.doi !== undefined) patch.DOI = changes.doi;
+    if (changes.publication !== undefined) {
+      // Handle different publication field names based on item type
+      if ("publicationTitle" in currentData) patch.publicationTitle = changes.publication;
+      else if ("blogTitle" in currentData) patch.blogTitle = changes.publication;
+      else if ("websiteTitle" in currentData) patch.websiteTitle = changes.publication;
+      else patch.publicationTitle = changes.publication; // fallback
+    }
+    if (changes.volume !== undefined) patch.volume = changes.volume;
+    if (changes.issue !== undefined) patch.issue = changes.issue;
+    if (changes.pages !== undefined) patch.pages = changes.pages;
 
     // Tag handling: replace, add, or remove
     if (changes.tags !== undefined) {
