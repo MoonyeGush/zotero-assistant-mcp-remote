@@ -49,6 +49,7 @@ import {
   createCollection,
   getAttachmentContent,
   getLibraryStats,
+  readPdf,
 } from "./zotero.js";
 
 // -------------------------------------------------------------------------
@@ -762,6 +763,39 @@ export class ZoteroMCP extends McpAgent<Env> {
     // =====================================================================
     // New Read Tools
     // =====================================================================
+
+    this.server.tool(
+      "read_pdf",
+      "Read a PDF stored in Zotero page by page, extracting its text directly from the file (works without the desktop full-text index). " +
+        "Give a parent item key or the PDF attachment key. Use `pages` (e.g. \"1-5\" or \"3,7,10-12\") to read specific pages of the file, " +
+        "or `search` to find every page where a phrase occurs, with context. Each page carries pdf_page (page of the file) and page_label (printed page, only if the PDF defines labels).",
+      {
+        item_key: z.string().describe("Parent item key or PDF attachment key"),
+        pages: z
+          .string()
+          .optional()
+          .describe('Pages of the PDF file to read, e.g. "1-5" or "3,7,10-12". Omit to read from the start.'),
+        search: z
+          .string()
+          .optional()
+          .describe("Phrase to look for (case- and spacing-insensitive). Returns the pages where it occurs, with context."),
+        max_chars: z
+          .number()
+          .optional()
+          .describe("Maximum characters of page text to return (default 40000, max 120000)."),
+      },
+      async (params) => {
+        const { apiKey, libraryId } = getCredentials();
+        const result = await readPdf(apiKey, libraryId, params.item_key, {
+          pages: params.pages,
+          search: params.search,
+          max_chars: params.max_chars,
+        });
+        return {
+          content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+        };
+      }
+    );
 
     this.server.tool(
       "get_attachment_content",

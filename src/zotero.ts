@@ -1095,3 +1095,165 @@ export async function updateItem(
     return { success: false, error: err.message };
   }
 }
+
+// -------------------------------------------------------------------------
+// Read a stored PDF page by page (no desktop full-text index needed)
+// -------------------------------------------------------------------------
+
+function parsePageSpec(spec: string | undefined, total: number): number[] {
+  if (!spec || !spec.trim()) return [];
+  const pages = new Set<number>();
+  for (const part of spec.split(",")) {
+    const p = part.trim();
+    if (!p) continue;
+    const m = p.match(/^(\d+)\s*-\s*(\d+)$/);
+    if (m) {
+      const a = Math.max(1, parseInt(m[1], 10));
+      const b = Math.min(total, parseInt(m[2], 10));
+      for (let i = a; i <= b; i++) pages.add(i);
+    } else if (/^\d+$/.test(p)) {
+      const n = parseInt(p, 10);
+      if (n >= 1 && n <= total) pages.add(n);
+    }
+  }
+  return [...pages].sort((x, y) => x - y);
+}
+
+function normalizeForSearch(s: string): string {
+  return s
+    .replace(/­/g, "") // soft hyphens
+    .replace(/-\s*\n\s*/g, "") // words hyphenated across lines
+    .replace(/[‘’]/g, "'")
+    .replace(/[“”]/g, '"')
+    .replace(/\s+/g, " ")
+    .toLowerCase();
+}
+
+export async function readPdf(
+  apiKey: string,
+  libraryId: string,
+  itemKey: string,
+  opts: { pages?: string; search?: string; max_chars?: number } = {}
+) {
+  const zot = zotClient(apiKey, libraryId);
+  const maxChars = Math.min(Math.max(opts.max_chars ?? 40000, 1000), 120000);
+  try {
+    // 1. Find the PDF attachment (the key may be the parent or the attachment)
+    const itemResp = await zot.items(itemKey).get();
+    const data = itemResp.raw?.data || itemResp.raw;
+    let attKey = itemKey;
+    let filename = data.filename || data.title || "";
+    if (!(data.itemType === "attachment" && data.contentType === "application/pdf")) {
+      const childrenResp = await zot.items(itemKey).children().get();
+      const pdfs = (childrenResp.raw || []).filter(
+        (c: any) =>
+          c.data?.itemType === "attachment" &&
+          c.data?.contentType === "application/pdf"
+      );
+      if (pdfs.length === 0) {
+        return { error: `No PDF attachment found for item ${itemKey}.` };
+      }
+      attKey = pdfs[0].key;
+      filename = pdfs[0].data?.filename || pdfs[0].data?.title || "";
+    }
+
+    // 2. Download the file from Zotero storage
+    const fileResp = await fetch(
+      `https://api.zotero.org/users/${libraryId}/items/${attKey}/file`,
+      {
+        headers: { "Zotero-API-Key": apiKey },
+        signal: AbortSignal.timeout(60000),
+      }
+    );
+    if (!fileResp.ok) {
+      return {
+        error:
+          `Could not download the PDF (HTTP ${fileResp.status}). ` +
+          `Linked files and WebDAV storage cannot be read through the Zotero API.`,
+        attachment_key: attKey,
+      };
+    }
+    const bytes = new Uint8Array(await fileResp.arrayBuffer());
+
+    // 3. Extract text page by page
+    const { getDocumentProxy, extractText } = await import("unpdf");
+    const pdf = await getDocumentProxy(bytes, { verbosity: 0 } as any);
+    let labels: string[] | null = null;
+    try {
+      labels = await pdf.getPageLabels();
+    } catch {
+      labels = null;
+    }
+    const total = pdf.numPages;
+
+    // Search mode: report every page where the phrase occurs, with context
+    if (opts.search && opts.search.trim()) {
+      const { text } = await extractText(pdf, { mergePages: false });
+      const pagesText = text as string[];
+      const needle = normalizeForSearch(opts.search.trim());
+      const hits: any[] = [];
+      pagesText.forEach((t, i) => {
+        const hay = normalizeForSearch(t);
+        let from = 0;
+        let idx: number;
+        while ((idx = hay.indexOf(needle, from)) !== -1) {
+          hits.push({
+            pdf_page: i + 1,
+            page_label: labels?.[i] ?? null,
+            context: hay.slice(Math.max(0, idx - 300), idx + needle.length + 300),
+          });
+          from = idx + needle.length;
+          if (hits.length >= 30) break;
+        }
+      });
+      return {
+        attachment_key: attKey,
+        filename,
+        total_pages: total,
+        search: opts.search,
+        hits_count: hits.length,
+        hits,
+        note:
+          "pdf_page is the page of the file. page_label is the printed page only if the PDF defines labels; otherwise check the running head or footer in the page text.",
+      };
+    }
+
+    // Read mode: return the requested pages (default: from page 1 until max_chars)
+    let wanted = parsePageSpec(opts.pages, total);
+    if (wanted.length === 0) wanted = Array.from({ length: total }, (_, i) => i + 1);
+    const { text } = await extractText(pdf, { mergePages: false, pages: wanted } as any);
+    const pagesText = text as string[];
+
+    const out: any[] = [];
+    let used = 0;
+    let truncatedAt: number | null = null;
+    for (let i = 0; i < wanted.length; i++) {
+      const t = pagesText[i] ?? "";
+      if (used + t.length > maxChars && out.length > 0) {
+        truncatedAt = wanted[i];
+        break;
+      }
+      out.push({
+        pdf_page: wanted[i],
+        page_label: labels?.[wanted[i] - 1] ?? null,
+        text: t,
+      });
+      used += t.length;
+    }
+    return {
+      attachment_key: attKey,
+      filename,
+      total_pages: total,
+      returned_pages: out.map((p) => p.pdf_page),
+      next_page: truncatedAt,
+      pages: out,
+      note:
+        (truncatedAt
+          ? `Stopped before pdf_page ${truncatedAt} to stay under ${maxChars} characters; call again with pages starting there. `
+          : "") +
+        "pdf_page is the page of the file, not necessarily the printed page number.",
+    };
+  } catch (err: any) {
+    return { error: `Failed to read PDF: ${err.message}` };
+  }
+}
