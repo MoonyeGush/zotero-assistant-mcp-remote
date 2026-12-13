@@ -15,6 +15,7 @@
     "release": "npm run build:worker && cp packages/deploy/dist/worker.mjs ./worker.mjs && cp mcp-deploy.json ./mcp-deploy.json"
   },
   "dependencies": {
+    "fflate": "^0.8.4",
     "unpdf": "^3.1.0"
   }
 }

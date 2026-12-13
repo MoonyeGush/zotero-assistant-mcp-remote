@@ -50,6 +50,7 @@ import {
   getAttachmentContent,
   getLibraryStats,
   readPdf,
+  readEpub,
 } from "./zotero.js";
 
 // -------------------------------------------------------------------------
@@ -787,6 +788,32 @@ export class ZoteroMCP extends McpAgent<Env> {
       async (params) => {
         const { apiKey, libraryId } = getCredentials();
         const result = await readPdf(apiKey, libraryId, params.item_key, {
+          pages: params.pages,
+          search: params.search,
+          max_chars: params.max_chars,
+        });
+        return {
+          content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+        };
+      }
+    );
+
+    this.server.tool(
+      "read_epub",
+      "Read an EPUB stored in Zotero. Without options, returns the table of contents (sections with their print-page ranges). " +
+        "Use `sections` (e.g. \"8\" or \"8-9\") to read chapters, `pages` (print pages, e.g. \"97-99\") to read between the publisher's page-break markers, " +
+        "or `search` to find a phrase with its print page. Page breaks appear in the text as [p. N].",
+      {
+        item_key: z.string().describe("Parent item key or EPUB attachment key"),
+        sections: z.string().optional().describe('Spine sections to read, e.g. "8" or "8-9" (see the table of contents).'),
+        pages: z.string().optional().describe('Print pages to read, e.g. "97" or "97-99" (needs page-break markers in the EPUB).'),
+        search: z.string().optional().describe("Phrase to look for (case- and spacing-insensitive). Returns hits with section and print page."),
+        max_chars: z.number().optional().describe("Maximum characters of text to return (default 40000, max 120000)."),
+      },
+      async (params) => {
+        const { apiKey, libraryId } = getCredentials();
+        const result = await readEpub(apiKey, libraryId, params.item_key, {
+          sections: params.sections,
           pages: params.pages,
           search: params.search,
           max_chars: params.max_chars,

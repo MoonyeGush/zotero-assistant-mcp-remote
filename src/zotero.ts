@@ -1257,3 +1257,151 @@ export async function readPdf(
     return { error: `Failed to read PDF: ${err.message}` };
   }
 }
+
+// -------------------------------------------------------------------------
+// Read a stored EPUB (chapters, print-page markers, phrase search)
+// -------------------------------------------------------------------------
+
+export async function readEpub(
+  apiKey: string,
+  libraryId: string,
+  itemKey: string,
+  opts: { sections?: string; pages?: string; search?: string; max_chars?: number } = {}
+) {
+  const zot = zotClient(apiKey, libraryId);
+  const maxChars = Math.min(Math.max(opts.max_chars ?? 40000, 1000), 120000);
+  try {
+    // 1. Find the EPUB attachment
+    const itemResp = await zot.items(itemKey).get();
+    const data = itemResp.raw?.data || itemResp.raw;
+    const isEpub = (d: any) =>
+      d?.itemType === "attachment" &&
+      (d?.contentType === "application/epub+zip" || /\.epub$/i.test(d?.filename || ""));
+    let attKey = itemKey;
+    let filename = data.filename || data.title || "";
+    if (!isEpub(data)) {
+      const childrenResp = await zot.items(itemKey).children().get();
+      const epubs = (childrenResp.raw || []).filter((c: any) => isEpub(c.data));
+      if (epubs.length === 0) return { error: `No EPUB attachment found for item ${itemKey}.` };
+      attKey = epubs[0].key;
+      filename = epubs[0].data?.filename || epubs[0].data?.title || "";
+    }
+
+    // 2. Download
+    const fileResp = await fetch(
+      `https://api.zotero.org/users/${libraryId}/items/${attKey}/file`,
+      { headers: { "Zotero-API-Key": apiKey }, signal: AbortSignal.timeout(60000) }
+    );
+    if (!fileResp.ok) {
+      return {
+        error:
+          `Could not download the EPUB (HTTP ${fileResp.status}). ` +
+          `Linked files and WebDAV storage cannot be read through the Zotero API.`,
+        attachment_key: attKey,
+      };
+    }
+    const bytes = new Uint8Array(await fileResp.arrayBuffer());
+
+    // 3. Parse
+    const { epubToSections, pageAt } = await import("./epub.js");
+    const { title, sections } = epubToSections(bytes);
+    const hasPageMarkers = sections.some((s) => s.first_page);
+    const base = {
+      attachment_key: attKey,
+      filename,
+      book_title: title,
+      has_print_page_markers: hasPageMarkers,
+    };
+    const toc = sections.map((s) => ({
+      section: s.index,
+      title: s.title,
+      first_page: s.first_page,
+      last_page: s.last_page,
+      chars: s.text.length,
+    }));
+
+    // Search mode
+    if (opts.search && opts.search.trim()) {
+      const needle = normalizeForSearch(opts.search.trim());
+      const hits: any[] = [];
+      let carry: string | null = null;
+      for (const s of sections) {
+        const norm = normalizeForSearch(s.text);
+        let from = 0;
+        let idx: number;
+        while ((idx = norm.indexOf(needle, from)) !== -1 && hits.length < 30) {
+          hits.push({
+            section: s.index,
+            section_title: s.title,
+            print_page: pageAt(norm, idx, carry),
+            context: norm.slice(Math.max(0, idx - 300), idx + needle.length + 300),
+          });
+          from = idx + needle.length;
+        }
+        if (s.last_page) carry = s.last_page;
+      }
+      return {
+        ...base,
+        search: opts.search,
+        hits_count: hits.length,
+        hits,
+        note:
+          "print_page is the last [p. N] marker before the hit (from the publisher's page-break markers). Notes placed at the end of a chapter carry the page numbers of the notes section.",
+      };
+    }
+
+    // Read by print pages: from [p. A] up to the marker after B
+    if (opts.pages && opts.pages.trim()) {
+      const m = opts.pages.trim().match(/^([0-9ivxlcdm]+)\s*(?:-\s*([0-9ivxlcdm]+))?$/i);
+      if (!m) return { ...base, error: 'Use pages like "97" or "97-99".' };
+      const full = sections.map((s) => `\n\n=== Section ${s.index}: ${s.title ?? ""} ===\n\n${s.text}`).join("");
+      const startIdx = full.indexOf(`[p. ${m[1]}]`);
+      if (startIdx === -1) return { ...base, error: `No page marker [p. ${m[1]}] in this EPUB.`, table_of_contents: toc };
+      const last = m[2] ?? m[1];
+      const lastIdx = full.indexOf(`[p. ${last}]`, startIdx);
+      let endIdx = full.length;
+      if (lastIdx !== -1) {
+        const next = full.slice(lastIdx + 4).search(/\[p\. [^\]]+\]/);
+        if (next !== -1) endIdx = lastIdx + 4 + next;
+      }
+      let text = full.slice(startIdx, endIdx);
+      const truncated = text.length > maxChars;
+      if (truncated) text = text.slice(0, maxChars);
+      return { ...base, pages: opts.pages, truncated, text };
+    }
+
+    // Read by sections (spine positions); without arguments, return the table of contents
+    if (!opts.sections || !opts.sections.trim()) {
+      return {
+        ...base,
+        table_of_contents: toc,
+        note: "Call again with `sections` (e.g. \"8\" or \"8-9\"), `pages` (print pages, e.g. \"97-99\") or `search`.",
+      };
+    }
+    const wanted = new Set(parsePageSpec(opts.sections, Math.max(...sections.map((s) => s.index))));
+    const out: any[] = [];
+    let used = 0;
+    let truncated = false;
+    for (const s of sections) {
+      if (!wanted.has(s.index)) continue;
+      let text = s.text;
+      if (used + text.length > maxChars) {
+        text = text.slice(0, Math.max(0, maxChars - used));
+        truncated = true;
+      }
+      out.push({ section: s.index, title: s.title, first_page: s.first_page, last_page: s.last_page, text });
+      used += text.length;
+      if (truncated) break;
+    }
+    return {
+      ...base,
+      truncated,
+      sections: out,
+      note: truncated
+        ? `Stopped at ${maxChars} characters; read the rest with \`pages\` (print pages) or a higher max_chars.`
+        : "Print page breaks appear in the text as [p. N].",
+    };
+  } catch (err: any) {
+    return { error: `Failed to read EPUB: ${err.message}` };
+  }
+}
