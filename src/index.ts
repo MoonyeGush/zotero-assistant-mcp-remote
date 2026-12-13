@@ -51,6 +51,7 @@ import {
   getLibraryStats,
   readPdf,
   readEpub,
+  checkFiles,
 } from "./zotero.js";
 
 // -------------------------------------------------------------------------
@@ -818,6 +819,22 @@ export class ZoteroMCP extends McpAgent<Env> {
           search: params.search,
           max_chars: params.max_chars,
         });
+        return {
+          content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+        };
+      }
+    );
+
+    this.server.tool(
+      "check_files",
+      "Check, for every item of a collection, whether its PDF/EPUB attachments really have a file in Zotero online storage. " +
+        "Reports ok, missing_online (record exists but the file never synced) or no_file_attached.",
+      {
+        collection_id: z.string().describe("Collection key from list_collections"),
+      },
+      async (params) => {
+        const { apiKey, libraryId } = getCredentials();
+        const result = await checkFiles(apiKey, libraryId, params.collection_id);
         return {
           content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
         };

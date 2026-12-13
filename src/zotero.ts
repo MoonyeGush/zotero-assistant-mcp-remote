@@ -1405,3 +1405,75 @@ export async function readEpub(
     return { error: `Failed to read EPUB: ${err.message}` };
   }
 }
+
+// -------------------------------------------------------------------------
+// Check which attachments in a collection really have a file in Zotero storage
+// -------------------------------------------------------------------------
+
+export async function checkFiles(
+  apiKey: string,
+  libraryId: string,
+  collectionId: string
+) {
+  const zot = zotClient(apiKey, libraryId);
+  try {
+    // All items of the collection (parents, attachments, notes), paged
+    const all: any[] = [];
+    let start = 0;
+    while (true) {
+      const resp = await zot.collections(collectionId).items().get({ limit: 100, start });
+      const batch = resp.raw || [];
+      all.push(...batch);
+      const total = parseInt(resp.response?.headers?.get("Total-Results") || "0", 10);
+      start += batch.length;
+      if (batch.length === 0 || start >= total) break;
+    }
+    const parents = all.filter(
+      (r: any) => r.data?.itemType !== "attachment" && r.data?.itemType !== "note"
+    );
+
+    // Children of each parent (attachments may not be in the collection themselves)
+    const results: any[] = [];
+    for (const p of parents) {
+      const childrenResp = await zot.items(p.key).children().get();
+      const atts = (childrenResp.raw || [])
+        .filter((c: any) => c.data?.itemType === "attachment" && !c.data?.deleted)
+        .map((c: any) => {
+          const d = c.data;
+          const stored = d.linkMode === "imported_file" || d.linkMode === "imported_url";
+          return {
+            key: c.key,
+            contentType: d.contentType || null,
+            linkMode: d.linkMode,
+            filename: d.filename || d.title || null,
+            in_online_storage: stored ? !!d.md5 : false,
+          };
+        });
+      const fileAtts = atts.filter((a: any) => a.linkMode !== "linked_url");
+      let status: string;
+      if (fileAtts.length === 0) status = "no_file_attached";
+      else if (fileAtts.some((a: any) => a.in_online_storage)) status = "ok";
+      else status = "missing_online";
+      results.push({
+        key: p.key,
+        title: p.data?.title,
+        creators: (p.data?.creators || []).map((c: any) => c.lastName || c.name).filter(Boolean).join("; "),
+        status,
+        attachments: atts,
+      });
+    }
+    const count = (s: string) => results.filter((r) => r.status === s).length;
+    return {
+      collection_id: collectionId,
+      items: results.length,
+      ok: count("ok"),
+      missing_online: count("missing_online"),
+      no_file_attached: count("no_file_attached"),
+      results: results.sort((a, b) => a.status.localeCompare(b.status)),
+      note:
+        "missing_online = an attachment record exists but its file was never uploaded to Zotero storage (it stayed on the device where it was added). linked_file attachments are never uploaded.",
+    };
+  } catch (err: any) {
+    return { error: `Failed to check files: ${err.message}` };
+  }
+}
